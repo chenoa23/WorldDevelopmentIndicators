@@ -1,0 +1,442 @@
+-- Goal 1: Establish global baselines in educational gender equity
+
+-- Query 1: Regional gender parity index (female participation in public education) and average female labor participation percentage.
+SELECT 
+    r.RegionName, 
+    COUNT(DISTINCT c.CountryCode) AS TotalCountries, 
+    ROUND(AVG(CASE WHEN d.IndicatorCode = 'SE.ENR.PRSC.FM.ZS' THEN d.[Value] END), 3) AS Avg_GenderParityIndex, 
+    ROUND(AVG(CASE WHEN d.IndicatorCode = 'SL.TLF.CACT.FE.ZS' THEN d.[Value] END), 2) AS Avg_FemaleLaborForcePct 
+FROM dbo.DevelopmentData d 
+INNER JOIN dbo.Countries c 
+ON d.CountryCode = c.CountryCode 
+INNER JOIN dbo.Regions r 
+    ON c.RegionID = r.RegionID 
+WHERE d.IndicatorCode IN ('SE.ENR.PRSC.FM.ZS', 'SL.TLF.CACT.FE.ZS') 
+    AND d.[Year] BETWEEN 2012 AND 2022 
+GROUP BY r.RegionName 
+ORDER BY Avg_GenderParityIndex ASC;
+
+
+-- Query 2: Identifying Regions Lagging in Education Parity or Labor Participation 
+SELECT 
+    r.RegionName,
+    ROUND(AVG(d.[Value]), 3) AS Avg_GenderParityIndex 
+FROM dbo.DevelopmentData d 
+INNER JOIN dbo.Countries c 
+    ON d.CountryCode = c.CountryCode 
+INNER JOIN dbo.Regions r 
+    ON c.RegionID = r.RegionID 
+WHERE d.IndicatorCode = 'SE.ENR.PRSC.FM.ZS' 
+    AND d.[Year] >= 2015 
+GROUP BY r.RegionName
+HAVING AVG(d.[Value]) < 0.98 
+ORDER BY Avg_GenderParityIndex ASC;
+
+-- Query 3a: Lagging Regions and Income Groups in Gender Parity
+
+SELECT 
+    r.RegionName, 
+    ig.IncomeGroupName, 
+    ROUND(AVG(d.[Value]), 3) AS Avg_GenderParityIndex 
+FROM dbo.DevelopmentData d 
+INNER JOIN dbo.Countries c 
+    ON d.CountryCode = c.CountryCode 
+INNER JOIN dbo.Regions r 
+    ON c.RegionID = r.RegionID 
+INNER JOIN dbo.IncomeGroups ig 
+    ON c.IncomeGroupID = ig.IncomeGroupID 
+WHERE d.IndicatorCode = 'SE.ENR.PRSC.FM.ZS' 
+    AND d.[Year] >= 2015 
+GROUP BY r.RegionName, ig.IncomeGroupName 
+HAVING AVG(d.[Value]) < 0.98 
+ORDER BY Avg_GenderParityIndex ASC;
+
+-- Query 3b:
+SELECT  
+    ig.IncomeGroupName, 
+    ROUND(AVG(d.[Value]), 3) AS Avg_GenderParityIndex 
+FROM dbo.DevelopmentData d 
+INNER JOIN dbo.Countries c 
+    ON d.CountryCode = c.CountryCode 
+INNER JOIN dbo.IncomeGroups ig 
+    ON c.IncomeGroupID = ig.IncomeGroupID 
+WHERE d.IndicatorCode = 'SE.ENR.PRSC.FM.ZS' 
+    AND d.[Year] >= 2015 
+GROUP BY ig.IncomeGroupName 
+HAVING AVG(d.[Value]) < 0.98 
+ORDER BY Avg_GenderParityIndex ASC;
+
+-- Goal 2: Public education investment & outcome trajectories
+
+-- Query 4: Average Education Expenditure (% of GDP) by Income Group & Region (2010-2022) 
+SELECT 
+    'Income Group' AS DimensionType,
+    ig.IncomeGroupName AS GroupName, 
+    COUNT(DISTINCT c.CountryCode) AS CountryCount, 
+    ROUND(AVG(d.[Value]), 2) AS Avg_EduSpending_PctGDP, 
+    ROUND(MIN(d.[Value]), 2) AS Min_EduSpending_PctGDP, 
+    ROUND(MAX(d.[Value]), 2) AS Max_EduSpending_PctGDP 
+FROM dbo.DevelopmentData d 
+INNER JOIN dbo.Countries c 
+    ON d.CountryCode = c.CountryCode 
+INNER JOIN dbo.IncomeGroups ig 
+    ON c.IncomeGroupID = ig.IncomeGroupID 
+WHERE d.IndicatorCode = 'SE.XPD.TOTL.GD.ZS' 
+    AND d.[Year] BETWEEN 2010 AND 2022 
+GROUP BY ig.IncomeGroupName
+
+UNION ALL 
+
+SELECT  
+    'Region' AS DimensionType,
+    r.RegionName AS GroupName, 
+    COUNT(DISTINCT c.CountryCode) AS CountryCount, 
+    ROUND(AVG(d.[Value]), 2) AS Avg_EduSpending_PctGDP, 
+    ROUND(MIN(d.[Value]), 2) AS Min_EduSpending_PctGDP, 
+    ROUND(MAX(d.[Value]), 2) AS Max_EduSpending_PctGDP 
+FROM dbo.DevelopmentData d 
+INNER JOIN dbo.Countries c 
+    ON d.CountryCode = c.CountryCode 
+INNER JOIN dbo.Regions r 
+    ON c.RegionID = r.RegionID 
+WHERE d.IndicatorCode = 'SE.XPD.TOTL.GD.ZS' 
+    AND d.[Year] BETWEEN 2010 AND 2022 
+GROUP BY r.RegionName 
+ORDER BY DimensionType DESC, Avg_EduSpending_PctGDP DESC;
+
+-- Query 5: (Dynamic) Latest Available Education Gender Parity Per Country 
+WITH RankedData AS ( 
+    SELECT 
+        c.CountryCode, 
+        c.CountryName, 
+        r.RegionName, 
+        ig.IncomeGroupName, 
+        d.[Year] AS ReportedYear, 
+        d.[Value] AS GenderParityIndex, 
+        ROW_NUMBER() OVER ( PARTITION BY d.CountryCode ORDER BY d.[Year] DESC ) AS RecencyRank 
+FROM dbo.DevelopmentData d 
+INNER JOIN dbo.Countries c 
+    ON d.CountryCode = c.CountryCode 
+INNER JOIN dbo.Regions r 
+    ON c.RegionID = r.RegionID 
+INNER JOIN dbo.IncomeGroups ig 
+    ON c.IncomeGroupID = ig.IncomeGroupID 
+WHERE d.IndicatorCode = 'SE.ENR.PRSC.FM.ZS' 
+) 
+SELECT 
+    CountryName, 
+    RegionName, 
+    IncomeGroupName, 
+    ReportedYear, 
+    GenderParityIndex, 
+    RANK() OVER (ORDER BY GenderParityIndex DESC) AS GlobalCountryRank 
+FROM RankedData 
+WHERE RecencyRank = 1 
+ORDER BY GlobalCountryRank ASC;
+
+-- Query 6: (Country-Level) Education Spending Tier & Outcomes per Country (2000-Present) 
+WITH CountryEduCategory AS ( 
+    SELECT 
+        CountryCode, 
+        ROUND(AVG([Value]), 2) AS AvgEduSpending, 
+        CASE 
+            WHEN AVG([Value]) >= 5.0 THEN 'High Spender (>= 5% GDP)' 
+            ELSE 'Low/Moderate Spender (< 5% GDP)' 
+        END AS SpendingTier 
+    FROM dbo.DevelopmentData 
+    WHERE IndicatorCode = 'SE.XPD.TOTL.GD.ZS' 
+        AND [Year] >= 2000 
+    GROUP BY CountryCode 
+), 
+OutcomeData AS ( 
+    SELECT CountryCode, 
+        ROUND(AVG(CASE WHEN IndicatorCode = 'SE.ENR.PRSC.FM.ZS' THEN [Value] END), 3) AS Avg_GenderParityIndex, 
+        ROUND(AVG(CASE WHEN IndicatorCode = 'SP.DYN.LE00.IN' THEN [Value] END), 1) AS Avg_LifeExpectancy_Years 
+    FROM dbo.DevelopmentData 
+    WHERE IndicatorCode IN ('SE.ENR.PRSC.FM.ZS', 'SP.DYN.LE00.IN') 
+        AND [Year] >= 2000 
+    GROUP BY CountryCode 
+) 
+SELECT 
+    c.CountryName, 
+    r.RegionName, 
+    ig.IncomeGroupName, 
+    cat.AvgEduSpending AS Avg_EduSpending_PctGDP, 
+    cat.SpendingTier, 
+    o.Avg_GenderParityIndex, 
+    o.Avg_LifeExpectancy_Years 
+FROM CountryEduCategory cat 
+INNER JOIN dbo.Countries c 
+    ON cat.CountryCode = c.CountryCode 
+INNER JOIN dbo.Regions r 
+    ON c.RegionID = r.RegionID 
+INNER JOIN dbo.IncomeGroups ig 
+    ON c.IncomeGroupID = ig.IncomeGroupID 
+LEFT JOIN OutcomeData o 
+    ON cat.CountryCode = o.CountryCode 
+ORDER BY cat.AvgEduSpending DESC;
+
+
+-- Goal 3: Female Labor Participation & Income Inequality
+
+-- Query 7: Global Ranking of Countries by Female Labor Participation (2020) 
+WITH LatestLaborForce AS ( 
+    SELECT 
+        c.CountryCode, 
+        c.CountryName, 
+        r.RegionName, 
+        ig.IncomeGroupName, 
+        d.[Year], 
+        d.[Value] AS FemaleLaborPct 
+FROM dbo.DevelopmentData d 
+INNER JOIN dbo.Countries c 
+    ON d.CountryCode = c.CountryCode 
+INNER JOIN dbo.Regions r 
+    ON c.RegionID = r.RegionID 
+INNER JOIN dbo.IncomeGroups ig 
+    ON c.IncomeGroupID = ig.IncomeGroupID 
+WHERE d.IndicatorCode = 'SL.TLF.CACT.FE.ZS' 
+    AND d.[Year] = 2020 
+    ) 
+SELECT 
+    CountryName, 
+    RegionName, 
+    IncomeGroupName, 
+    FemaleLaborPct, 
+RANK() OVER (ORDER BY FemaleLaborPct DESC) AS GlobalCountryRank 
+FROM LatestLaborForce 
+ORDER BY GlobalCountryRank ASC;
+
+-- Query 8: Ranking Countries Within Regions by Female Labor Participation (2020) 
+WITH LatestLaborForce AS ( 
+    SELECT 
+        c.CountryCode, 
+        c.CountryName, 
+        r.RegionName, 
+        d.[Year], 
+        d.[Value] AS FemaleLaborPct 
+FROM dbo.DevelopmentData d 
+INNER JOIN dbo.Countries c 
+    ON d.CountryCode = c.CountryCode 
+INNER JOIN dbo.Regions r 
+    ON c.RegionID = r.RegionID 
+WHERE d.IndicatorCode = 'SL.TLF.CACT.FE.ZS' 
+    AND d.[Year] = 2020 
+) 
+SELECT 
+    RegionName, 
+    CountryName, 
+    FemaleLaborPct, 
+RANK() OVER (PARTITION BY RegionName ORDER BY FemaleLaborPct DESC) AS RegionalRank FROM LatestLaborForce 
+ORDER BY RegionName, RegionalRank;
+
+-- Query 9: Comparing Outcomes Between High and Low Education Spenders 
+-- Subquery CTE classify countries by government spending GDP %
+-- Second CTE gathers data related to outcomes
+
+WITH CountryEduCategory AS ( 
+    SELECT 
+        CountryCode, 
+        AVG([Value]) AS AvgEduSpending, 
+        CASE 
+            WHEN AVG([Value]) >= 5.0 THEN 'High Spender (>= 5% GDP)' 
+            ELSE 'Low/Moderate Spender (< 5% GDP)' 
+        END AS SpendingTier 
+    FROM dbo.DevelopmentData 
+    WHERE IndicatorCode = 'SE.XPD.TOTL.GD.ZS' 
+    AND [Year] >= 2000 
+    GROUP BY CountryCode 
+), 
+OutcomeData AS ( 
+    SELECT 
+        d.CountryCode, 
+        d.IndicatorCode, 
+        AVG(d.[Value]) AS AvgOutcomeValue 
+    FROM dbo.DevelopmentData d 
+    WHERE d.IndicatorCode IN ('SE.ENR.PRSC.FM.ZS', 'SP.DYN.LE00.IN') 
+        AND d.[Year] >= 2000 
+    GROUP BY d.CountryCode, d.IndicatorCode 
+    ) 
+SELECT cat.SpendingTier, 
+    COUNT(DISTINCT cat.CountryCode) AS TotalCountries, 
+    ROUND(AVG(CASE WHEN o.IndicatorCode = 'SE.ENR.PRSC.FM.ZS' THEN o.AvgOutcomeValue END), 3) AS Avg_GenderParityIndex, 
+    ROUND(AVG(CASE WHEN o.IndicatorCode = 'SP.DYN.LE00.IN' THEN o.AvgOutcomeValue END), 1) AS Avg_LifeExpectancy_Years 
+FROM CountryEduCategory cat 
+INNER JOIN OutcomeData o 
+    ON cat.CountryCode = o.CountryCode 
+GROUP BY cat.SpendingTier;
+
+-- Goal 4: Establish global rankings and create views/procedures for future inquiries
+
+-- Query 10: Income Inequality (Gini Index) vs. Life Expectancy & Female Labor 
+WITH InequalityData AS ( 
+    SELECT 
+        c.CountryCode, 
+        c.CountryName, 
+        r.RegionName, 
+        ig.IncomeGroupName, 
+        ROUND(AVG(CASE WHEN d.IndicatorCode = 'SI.POV.GINI' THEN d.[Value] END), 1) AS Avg_GiniIndex, 
+        ROUND(AVG(CASE WHEN d.IndicatorCode = 'SP.DYN.LE00.IN' THEN d.[Value] END), 1) AS Avg_LifeExpectancy, 
+        ROUND(AVG(CASE WHEN d.IndicatorCode = 'SL.TLF.CACT.FE.ZS' THEN d.[Value] END), 1) AS Avg_FemaleLaborPct 
+    FROM dbo.DevelopmentData d 
+    INNER JOIN dbo.Countries c 
+        ON d.CountryCode = c.CountryCode 
+    INNER JOIN dbo.Regions r 
+        ON c.RegionID = r.RegionID 
+    INNER JOIN dbo.IncomeGroups ig 
+        ON c.IncomeGroupID = ig.IncomeGroupID 
+    WHERE d.IndicatorCode IN ('SI.POV.GINI', 'SP.DYN.LE00.IN', 'SL.TLF.CACT.FE.ZS') 
+        AND d.[Year] >= 2000 
+    GROUP BY 
+        c.CountryCode, 
+        c.CountryName, 
+        r.RegionName, 
+        ig.IncomeGroupName 
+    ) 
+SELECT 
+    CountryName, 
+    RegionName, 
+    IncomeGroupName, 
+    Avg_GiniIndex, 
+    Avg_LifeExpectancy, 
+    Avg_FemaleLaborPct, 
+    CASE 
+        WHEN Avg_GiniIndex >= 45.0 THEN 'High Inequality (Gini >= 45)' 
+        WHEN Avg_GiniIndex BETWEEN 35.0 AND 44.9 THEN 'Moderate Inequality (35-44.9)' 
+        ELSE 'Low Inequality (< 35)' 
+    END AS InequalityTier 
+FROM InequalityData 
+WHERE Avg_GiniIndex IS NOT NULL 
+ORDER BY Avg_GiniIndex DESC;
+
+GO
+
+-- Query 11a: Database Object 1 (View definition) 
+CREATE OR ALTER VIEW dbo.vw_CountryWellbeingOverview AS 
+WITH LatestData AS ( 
+    SELECT 
+        d.CountryCode, 
+        d.IndicatorCode, 
+        d.[Value], 
+        d.[Year], 
+        ROW_NUMBER() OVER ( 
+            PARTITION BY d.CountryCode, d.IndicatorCode 
+            ORDER BY d.[Year] DESC 
+        ) AS RecencyRank 
+    FROM dbo.DevelopmentData d 
+    WHERE d.IndicatorCode IN ( 
+        'SE.ENR.PRSC.FM.ZS', -- Gender Parity Index 
+        'SE.XPD.TOTL.GD.ZS', -- Edu Spending % GDP 
+        'SI.POV.GINI', -- Gini Index 
+        'SP.DYN.LE00.IN', -- Life Expectancy 
+        'SL.TLF.CACT.FE.ZS' -- Female Labor Participation % 
+    ) 
+) 
+SELECT 
+    c.CountryCode, 
+    c.CountryName, 
+    r.RegionName, 
+    ig.IncomeGroupName, 
+    MAX(CASE WHEN l.IndicatorCode = 'SE.ENR.PRSC.FM.ZS' THEN l.[Value] END) AS Latest_GenderParityIndex, 
+    MAX(CASE WHEN l.IndicatorCode = 'SE.XPD.TOTL.GD.ZS' THEN l.[Value] END) AS Latest_EduSpending_PctGDP, 
+    MAX(CASE WHEN l.IndicatorCode = 'SI.POV.GINI' THEN l.[Value] END) AS Latest_GiniIndex, 
+    MAX(CASE WHEN l.IndicatorCode = 'SP.DYN.LE00.IN' THEN l.[Value] END) AS Latest_LifeExpectancy_Years, 
+    MAX(CASE WHEN l.IndicatorCode = 'SL.TLF.CACT.FE.ZS' THEN l.[Value] END) AS Latest_FemaleLaborPct 
+FROM dbo.Countries c 
+INNER JOIN dbo.Regions r 
+    ON c.RegionID = r.RegionID 
+INNER JOIN dbo.IncomeGroups ig 
+    ON c.IncomeGroupID = ig.IncomeGroupID 
+LEFT JOIN LatestData l 
+    ON c.CountryCode = l.CountryCode 
+    AND l.RecencyRank = 1 
+GROUP BY c.CountryCode, c.CountryName, r.RegionName, ig.IncomeGroupName;
+GO
+
+-- Query 11b: Test
+SELECT TOP 10 * 
+FROM dbo.vw_CountryWellbeingOverview 
+ORDER BY Latest_LifeExpectancy_Years DESC;
+
+
+-- Query 12: Global Ranking of Countries by Gender Parity Index in Education (2020) 
+WITH LatestGenderParity AS ( 
+    SELECT 
+        c.CountryCode, 
+        c.CountryName, 
+        r.RegionName, 
+        ig.IncomeGroupName, 
+        d.[Year], 
+        d.[Value] AS GenderParityIndex 
+FROM dbo.DevelopmentData d 
+INNER JOIN dbo.Countries c 
+    ON d.CountryCode = c.CountryCode 
+INNER JOIN dbo.Regions r 
+    ON c.RegionID = r.RegionID 
+INNER JOIN dbo.IncomeGroups ig 
+    ON c.IncomeGroupID = ig.IncomeGroupID 
+WHERE d.IndicatorCode = 'SE.ENR.PRSC.FM.ZS'
+AND d.[Year] = 2020 
+) 
+SELECT 
+    CountryName, 
+    RegionName, 
+    IncomeGroupName, 
+    GenderParityIndex, 
+RANK() OVER (ORDER BY GenderParityIndex DESC) AS GlobalCountryRank 
+FROM LatestGenderParity 
+ORDER BY GlobalCountryRank ASC;
+
+GO
+
+-- Query 13a: Database Object 2 (Stored Procedure with IF/ELSE logic) 
+CREATE OR ALTER PROCEDURE dbo.sp_GetCountryDevelopmentReport 
+    @RegionName NVARCHAR(100) = NULL, 
+    @MinGenderParity FLOAT = 0.95 
+AS 
+BEGIN 
+    SET NOCOUNT ON; 
+
+    IF @RegionName IS NOT NULL 
+    BEGIN 
+    SELECT 
+        CountryName, 
+        RegionName, 
+        IncomeGroupName, 
+        Latest_GenderParityIndex, 
+        Latest_LifeExpectancy_Years, 
+        CASE 
+            WHEN Latest_GenderParityIndex < @MinGenderParity THEN 'CRITICAL: Below Target' 
+            ELSE 'ON TRACK' 
+        END AS EquityStatus 
+    FROM dbo.vw_CountryWellbeingOverview 
+    WHERE RegionName = @RegionName 
+    ORDER BY Latest_GenderParityIndex ASC; 
+END 
+ELSE 
+BEGIN 
+    SELECT 
+        CountryName, 
+        RegionName, 
+        IncomeGroupName, 
+        Latest_GenderParityIndex, 
+        Latest_LifeExpectancy_Years, 
+        CASE 
+            WHEN Latest_GenderParityIndex < @MinGenderParity THEN 'CRITICAL: Below Target' 
+            ELSE 'ON TRACK' 
+        END AS EquityStatus 
+    FROM dbo.vw_CountryWellbeingOverview 
+    WHERE Latest_GenderParityIndex IS NOT NULL 
+    ORDER BY Latest_GenderParityIndex ASC; 
+ END 
+END;
+GO
+
+-- Query 13b: Peramiter test
+EXEC dbo.sp_GetCountryDevelopmentReport;
+
+-- Query 13c: Peramiter test
+EXEC dbo.sp_GetCountryDevelopmentReport
+    @RegionName = 'Sub-Saharan Africa';
+
+
